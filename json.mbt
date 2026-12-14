@@ -87,7 +87,7 @@ fn file_json(f : FileDiff) -> Json {
   jobj([
     ("old_path", jstr(f.old_path)),
     ("new_path", jstr(f.new_path)),
-    ("path", jstr(f.display_path())),
+    ("path", jstr(f.display_label())),
     ("status", jstr(f.status.label())),
     ("binary", jbool(f.binary)),
     ("old_mode", jopt_str(f.old_mode)),

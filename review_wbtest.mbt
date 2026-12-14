@@ -76,3 +76,9 @@ test "review_prompt starts with the rules and then lists each file" {
   assert_true(p.contains("### a.txt (modified, +1 -1)"))
   assert_true(p.contains("### b.txt (modified, +1 -1)"))
 }
+
+///|
+test "bare hunk prompt heading uses the unnamed placeholder" {
+  let d = parse(src(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  assert_true(d.review_prompt().contains("### (unnamed) (modified, +1 -1)"))
+}

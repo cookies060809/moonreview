@@ -195,14 +195,18 @@ pub fn FileDiff::apply_to(
 
 ///|
 /// `fallback` 是调用方给的路径：裸 hunk（没有 `---/+++` 头）解析出来
-/// 路径是空串，报错时总得有个名字。
+/// 路径是空串，报错时总得有个名字；调用方也没给时退回占位名。
 fn FileDiff::apply_to_as(
   self : FileDiff,
   fallback : String,
   old_text : String,
 ) -> Array[String] raise ApplyError {
   let path = if self.display_path() == "" {
-    fallback
+    if fallback == "" {
+      self.display_label()
+    } else {
+      fallback
+    }
   } else {
     self.display_path()
   }
@@ -227,10 +231,11 @@ pub fn Diff::apply_all(
 ) -> Map[String, String] raise ApplyError {
   let out : Map[String, String] = Map([], capacity=self.files.length())
   for f in self.files {
+    let label = f.display_label()
     let key = if f.status == Renamed || f.status == Copied {
       f.old_path
     } else {
-      f.display_path()
+      label
     }
     let old_text = match olds.get(key) {
       Some(t) => t
@@ -241,7 +246,7 @@ pub fn Diff::apply_all(
         }
     }
     let lines = f.apply_to(old_text)
-    let name = if f.status == Deleted { "/dev/null" } else { f.display_path() }
+    let name = if f.status == Deleted { "/dev/null" } else { label }
     out[name] = lines.join("\n")
   }
   out
@@ -384,38 +389,46 @@ fn Hunk::to_unified(self : Hunk) -> String {
 pub fn Diff::to_unified(self : Diff) -> String {
   let out : Array[String] = []
   for f in self.files {
-    out.push("diff --git a/\{f.old_path} b/\{f.new_path}")
-    match f.status {
-      NewFile => {
-        let m = f.new_mode.unwrap_or("100644")
-        out.push("new file mode \{m}")
-      }
-      Deleted => {
-        let m = f.old_mode.unwrap_or("100644")
-        out.push("deleted file mode \{m}")
-      }
-      Renamed | Copied => {
-        let (kw, from, to) = if f.status == Renamed {
-          ("rename", f.old_path, f.new_path)
-        } else {
-          ("copy", f.old_path, f.new_path)
+    // 裸 hunk 没有文件头：只写 @@ 块，不能凭空造出 `a/` `b/` 这样的空路径
+    let anonymous = f.old_path == "" && f.new_path == ""
+    if !anonymous {
+      out.push("diff --git a/\{f.old_path} b/\{f.new_path}")
+      match f.status {
+        NewFile => {
+          let m = f.new_mode.unwrap_or("100644")
+          out.push("new file mode \{m}")
         }
-        out.push("\{kw} from \{from}")
-        out.push("\{kw} to \{to}")
+        Deleted => {
+          let m = f.old_mode.unwrap_or("100644")
+          out.push("deleted file mode \{m}")
+        }
+        Renamed | Copied => {
+          let (kw, from, to) = if f.status == Renamed {
+            ("rename", f.old_path, f.new_path)
+          } else {
+            ("copy", f.old_path, f.new_path)
+          }
+          out.push("\{kw} from \{from}")
+          out.push("\{kw} to \{to}")
+        }
+        ModeOnly => {
+          let om = f.old_mode.unwrap_or("100644")
+          let nm = f.new_mode.unwrap_or("100644")
+          out.push("old mode \{om}")
+          out.push("new mode \{nm}")
+        }
+        Modified => ()
       }
-      ModeOnly => {
-        let om = f.old_mode.unwrap_or("100644")
-        let nm = f.new_mode.unwrap_or("100644")
-        out.push("old mode \{om}")
-        out.push("new mode \{nm}")
-      }
-      Modified => ()
     }
     if f.binary {
-      out.push("Binary files a/\{f.old_path} and b/\{f.new_path} differ")
+      if !anonymous {
+        out.push("Binary files a/\{f.old_path} and b/\{f.new_path} differ")
+      }
     } else if !f.hunks.is_empty() {
-      out.push("--- a/\{f.old_path}")
-      out.push("+++ b/\{f.new_path}")
+      if !anonymous {
+        out.push("--- a/\{f.old_path}")
+        out.push("+++ b/\{f.new_path}")
+      }
       for h in f.hunks {
         out.push(h.to_unified())
       }

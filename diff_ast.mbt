@@ -178,6 +178,22 @@ pub fn FileDiff::display_path(self : FileDiff) -> String {
 }
 
 ///|
+/// 裸 hunk（只有 `@@` 头、没有 `---`/`+++` 文件头）没有路径，
+/// 展示、报错和 JSON 里统一用这个占位名，避免出现空文件名。
+pub let unnamed_path : String = "(unnamed)"
+
+///|
+/// 展示/报错用的名字：有路径用 `display_path()`，裸 hunk 退回占位名。
+pub fn FileDiff::display_label(self : FileDiff) -> String {
+  let p = self.display_path()
+  if p == "" {
+    unnamed_path
+  } else {
+    p
+  }
+}
+
+///|
 pub fn FileDiff::changed_line_count(self : FileDiff) -> Int {
   let mut n = 0
   for h in self.hunks {
@@ -255,7 +271,7 @@ pub fn Diff::removed_count(self : Diff) -> Int {
 pub fn Diff::touched_paths(self : Diff) -> Array[String] {
   let out : Array[String] = []
   for f in self.files {
-    out.push(f.display_path())
+    out.push(f.display_label())
   }
   out
 }

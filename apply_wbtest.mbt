@@ -278,3 +278,32 @@ test "empty diff serializes to empty text" {
   assert_eq(Diff::empty().to_unified(), "")
   assert_eq(p(""), Diff::empty())
 }
+
+///|
+test "bare hunk keeps its placeholder name in apply_all" {
+  let d = p(text(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  let olds : Map[String, String] = { "": "a" }
+  let news = d.apply_all(olds)
+  assert_eq(news["(unnamed)"], "b")
+}
+
+///|
+test "apply_all names a bare hunk in conflict reports" {
+  let d = p(text(["@@ -1,1 +1,1 @@", "-needle", "+N"]))
+  let olds : Map[String, String] = { "": "DIFFERENT" }
+  let r = try {
+    let _ = d.apply_all(olds)
+    "ok"
+  } catch {
+    ApplyConflict(patch_path, file_path, ln, expected, _) =>
+      "\{patch_path}|\{file_path}|\{ln}|\{expected}"
+  }
+  assert_eq(r, "(unnamed)|(unnamed)|1|needle")
+}
+
+///|
+test "to_unified keeps a bare hunk bare" {
+  let d = p(text(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  assert_eq(d.to_unified(), "@@ -1,1 +1,1 @@\n-a\n+b\n")
+  assert_eq(p(d.to_unified()), d)
+}

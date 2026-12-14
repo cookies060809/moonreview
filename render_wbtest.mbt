@@ -163,3 +163,13 @@ test "format_detail prints the copied path and the mode line" {
     "copied  copy.txt\nmode change  s.sh\n  mode 100644 -> 100755",
   )
 }
+
+///|
+test "bare hunk uses the unnamed placeholder in stat and detail" {
+  let d = parse(src(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  assert_eq(
+    d.format_stat(),
+    " (unnamed) |    2 +-\n1 file changed, 1 insertion(+), 1 deletion(-)",
+  )
+  assert_eq(d.format_detail(), "modified  (unnamed)\n@@ -1,1 +1,1 @@\n-a\n+b")
+}

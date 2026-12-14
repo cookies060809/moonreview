@@ -41,3 +41,12 @@ test "binary files show up in JSON with zero counts" {
     ),
   )
 }
+
+///|
+test "bare hunk json path uses the unnamed placeholder" {
+  let d = parse(src(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  let j = d.format_json()
+  assert_true(j.contains("\"path\": \"(unnamed)\""))
+  assert_true(j.contains("\"old_path\": \"\""))
+  assert_true(j.contains("\"new_path\": \"\""))
+}

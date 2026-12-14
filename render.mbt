@@ -54,7 +54,7 @@ pub fn Diff::format_stat(self : Diff) -> String {
   }
   // 文件名对齐到最长的那个，竖线才能对上
   let width = files.fold(init=0, fn(acc, f) {
-    let len = f.display_path().length()
+    let len = f.display_label().length()
     if len > acc {
       len
     } else {
@@ -68,7 +68,7 @@ pub fn Diff::format_stat(self : Diff) -> String {
     let b = bar(added, removed)
     let tail = if b == "" { "" } else { " \{b}" }
     out.push(
-      "\{f.display_path().pad_start(width + 1, ' ')} | \{(added + removed).to_string().pad_start(4, ' ')}\{tail}",
+      "\{f.display_label().pad_start(width + 1, ' ')} | \{(added + removed).to_string().pad_start(4, ' ')}\{tail}",
     )
   }
   out.push(
@@ -82,7 +82,7 @@ pub fn Diff::format_stat(self : Diff) -> String {
 pub fn Diff::format_detail(self : Diff) -> String {
   let out : Array[String] = []
   for f in self.files {
-    out.push("\{f.status.label()}  \{f.display_path()}")
+    out.push("\{f.status.label()}  \{f.display_label()}")
     if f.binary {
       out.push("  (binary)")
     }

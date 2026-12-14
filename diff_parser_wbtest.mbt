@@ -875,3 +875,10 @@ test "review prompt carries the decoded non-ASCII path" {
   assert_true(prompt.contains("中.txt"))
   assert_true(!prompt.contains("\\344"))
 }
+
+///|
+test "touched_paths names a bare hunk with the placeholder" {
+  let d = parse(src(["@@ -1,1 +1,1 @@", "-a", "+b"]))
+  assert_eq(d.file_count(), 1)
+  assert_eq(d.touched_paths(), ["(unnamed)"])
+}

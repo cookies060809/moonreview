@@ -31,7 +31,7 @@ fn hunk_text(h : Hunk) -> String {
 
 ///|
 fn file_text(f : FileDiff) -> String {
-  let head = "### \{f.display_path()} (\{f.status.label()}, +\{f.added_count()} -\{f.removed_count()})"
+  let head = "### \{f.display_label()} (\{f.status.label()}, +\{f.added_count()} -\{f.removed_count()})"
   let body = if f.binary {
     "(二进制文件，没有可比对的文本)"
   } else if f.hunks.is_empty() {
