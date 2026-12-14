@@ -108,26 +108,115 @@ fn read_digits(cs : Array[Char], from : Int) -> (Int, Int, Bool) {
 }
 
 ///|
-fn strip_surrounding_quotes(text : String) -> String {
-  let cs = text.to_array()
-  if cs.length() >= 2 && cs[0] == '"' && cs[cs.length() - 1] == '"' {
-    chars_slice(cs, 1, cs.length() - 1)
-  } else {
-    text
+/// 把 C 风格转义里的一个字符翻成字节值。返回 None 表示不是已知转义。
+/// git 的 quotePath 会输出 `\\ \t \" \n \r` 等单字符转义，以及 `\OOO`
+/// 八进制字节（非 ASCII 的 UTF-8 字节就是这么来的），两者都要认。
+fn c_escape_byte(c : Char) -> Int? {
+  match c {
+    'a' => Some(7)
+    'b' => Some(8)
+    'f' => Some(12)
+    'n' => Some(10)
+    'r' => Some(13)
+    't' => Some(9)
+    'v' => Some(11)
+    '\\' => Some(92)
+    '"' => Some(34)
+    _ => None
   }
 }
 
 ///|
-/// 读一个路径 token。git 遇到含空格的路径会加双引号，
-/// 所以这里自己做引号感知的切分，而不是按空格 split。
-/// 返回（路径, 结束下标）。
+/// 八进制数字 `0`-`7` 的值，非八进制返回 None。
+fn oct_value(c : Char) -> Int? {
+  if c >= '0' && c <= '7' {
+    Some(c.to_int() - '0'.to_int())
+  } else {
+    None
+  }
+}
+
+///|
+/// 解开 git quotePath 产生的 C 风格字符串：既处理 `\"` `\\` `\t` 这类
+/// 单字符转义，也处理 `\OOO` 八进制字节。所有字节攒进缓冲区后按 UTF-8
+/// 解码——非 ASCII 路径（如中文）就是这样从 `\344\270\255` 还原的。
+///
+/// 输入是去掉外层双引号之后的内容。解析不出合法 UTF-8 时 decode_lossy
+/// 会替换成 U+FFFD，不会崩。
+fn decode_git_quoted(inner : String) -> String {
+  let cs = inner.to_array()
+  let bytes : Array[Byte] = []
+  let mut i = 0
+  while i < cs.length() {
+    if cs[i] == '\\' && i + 1 < cs.length() {
+      let next = cs[i + 1]
+      match c_escape_byte(next) {
+        Some(v) => {
+          bytes.push(v.to_byte())
+          i = i + 2
+        }
+        None =>
+          match oct_value(next) {
+            // 最多三位八进制，值域 0..255
+            Some(v0) => {
+              let mut value = v0
+              let mut digits = 1
+              while digits < 3 && i + 1 + digits < cs.length() {
+                match oct_value(cs[i + 1 + digits]) {
+                  Some(v) => {
+                    value = value * 8 + v
+                    digits = digits + 1
+                  }
+                  None => break
+                }
+              }
+              bytes.push(value.to_byte())
+              i = i + 1 + digits
+            }
+            // 不认识的转义：把反斜杠和该字符原样按 UTF-8 保留
+            None => {
+              append_utf8(bytes, '\\')
+              append_utf8(bytes, next)
+              i = i + 2
+            }
+          }
+      }
+    } else {
+      append_utf8(bytes, cs[i])
+      i = i + 1
+    }
+  }
+  @utf8.decode_lossy(Bytes::from_array(bytes))
+}
+
+///|
+/// 把一个字符的 UTF-8 编码追加到字节缓冲区。
+fn append_utf8(bytes : Array[Byte], c : Char) -> Unit {
+  for b in @utf8.encode(c.to_string()) {
+    bytes.push(b)
+  }
+}
+
+///|
+/// 读一个路径 token。git 遇到含空格或特殊字符的路径会加双引号，
+/// 引号内的空格不该被当成分隔符，所以这里自己做引号感知的切分。
+/// 引号内的 `\"` 是转义的引号，不是结束符，必须跳过。
+/// 返回（路径 token 原文, 结束下标）。
 fn read_path_token(cs : Array[Char], from : Int) -> (String, Int) {
   if from < cs.length() && cs[from] == '"' {
     let mut i = from + 1
-    while i < cs.length() && cs[i] != '"' {
-      i = i + 1
+    while i < cs.length() {
+      if cs[i] == '\\' && i + 1 < cs.length() {
+        // 反斜杠连同它转义的下一个字符一起跳过
+        i = i + 2
+      } else if cs[i] == '"' {
+        break
+      } else {
+        i = i + 1
+      }
     }
-    (chars_slice(cs, from + 1, i), i + 1)
+    let end = if i < cs.length() { i + 1 } else { i }
+    (chars_slice(cs, from, end), i + 1)
   } else {
     let mut i = from
     while i < cs.length() && cs[i] != ' ' {
@@ -138,34 +227,97 @@ fn read_path_token(cs : Array[Char], from : Int) -> (String, Int) {
 }
 
 ///|
-/// 清理 `---` / `+++` 行里的路径：
+/// git 的 quotePath 会把控制字符和 `"` 映射进 U+F000..U+F0FF 私用区，
+/// 避免和引号语法冲突。解码后翻转回来，路径才能和真实文件名一致。
+fn unmap_git_private_use(text : String) -> String {
+  let out : Array[Char] = []
+  for c in text.to_array() {
+    let cp = c.to_int()
+    if cp >= 0xF000 && cp <= 0xF0FF {
+      out.push((cp - 0xF000).unsafe_to_char())
+    } else {
+      out.push(c)
+    }
+  }
+  String::from_array(out)
+}
+
+///|
+/// 清理 `---` / `+++` / `rename` 等行里的路径：
 /// 1. 丢掉制表符之后的时间戳（`--- a/f.c\t2026-01-01 10:00`）
-/// 2. 去掉包裹的引号
+/// 2. 去掉包裹的引号并解开 C 风格 / 八进制转义（还原 UTF-8 与私用区字符）
 /// 3. 去掉 git 的 `a/` `b/` 前缀
 ///
+/// 转义只在「整段被双引号包裹」时才解——git 只会对需要转义的路径加引号，
+/// 未加引号的路径是字面量，里面出现的反斜杠不该被当转义吃掉。
 /// `/dev/null` 会原样保留，靠它判断新增还是删除。
 pub fn clean_path(raw : String) -> String {
   let no_stamp = match raw.before("\t") {
     Some(head) => head.to_owned()
     None => raw
   }
-  let unquoted = strip_surrounding_quotes(no_stamp)
-  if unquoted.has_prefix("a/") {
-    after(unquoted, "a/")
-  } else if unquoted.has_prefix("b/") {
-    after(unquoted, "b/")
+  let cs = no_stamp.to_array()
+  let quoted = cs.length() >= 2 && cs[0] == '"' && cs[cs.length() - 1] == '"'
+  let decoded = if quoted {
+    unmap_git_private_use(
+      decode_git_quoted(chars_slice(cs, 1, cs.length() - 1)),
+    )
   } else {
-    unquoted
+    no_stamp
+  }
+  if decoded.has_prefix("a/") {
+    after(decoded, "a/")
+  } else if decoded.has_prefix("b/") {
+    after(decoded, "b/")
+  } else {
+    decoded
   }
 }
 
 ///|
+/// 在 `diff --git` 行里找 old/new 两个路径的切分点（空格后跟 `b/`）。
+/// 纯空格路径不带引号，只能靠 `a/`、`b/` 前缀定位。优先选切出的两段
+/// 去掉前缀后完全相等的那种（普通改动 old==new），否则取第一个。
+fn find_two_path_split(cs : Array[Char]) -> Int {
+  let mut first = -1
+  let mut i = 1
+  while i + 2 < cs.length() {
+    if cs[i] == ' ' && cs[i + 1] == 'b' && cs[i + 2] == '/' {
+      if first == -1 {
+        first = i
+      }
+      if chars_slice(cs, 2, i) == chars_slice(cs, i + 3, cs.length()) {
+        return i
+      }
+    }
+    i = i + 1
+  }
+  first
+}
+
+///|
 /// 读 `diff --git a/x b/y` 去掉前缀之后的两个路径。
+/// 带引号时用引号感知的 token 切分；不带引号时靠 `a/` `b/` 前缀切分，
+/// 这样含空格的路径（如 `a/src dir/x.txt b/src dir/x.txt`）才不会被腰斩。
 pub fn read_two_paths(rest : String) -> (String, String) {
   let cs = rest.to_array()
-  let (p1, i1) = read_path_token(cs, skip_spaces(cs, 0))
-  let (p2, _) = read_path_token(cs, skip_spaces(cs, i1))
-  (clean_path(p1), clean_path(p2))
+  let start = skip_spaces(cs, 0)
+  if start < cs.length() && cs[start] == '"' {
+    let (p1, i1) = read_path_token(cs, start)
+    let (p2, _) = read_path_token(cs, skip_spaces(cs, i1))
+    (clean_path(p1), clean_path(p2))
+  } else {
+    let split = find_two_path_split(cs)
+    if split > 0 {
+      let p1 = chars_slice(cs, start, split)
+      let p2 = chars_slice(cs, split + 1, cs.length())
+      (clean_path(p1), clean_path(p2))
+    } else {
+      let (p1, i1) = read_path_token(cs, start)
+      let (p2, _) = read_path_token(cs, skip_spaces(cs, i1))
+      (clean_path(p1), clean_path(p2))
+    }
+  }
 }
 
 ///|

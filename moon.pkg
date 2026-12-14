@@ -4,5 +4,6 @@
 // 只有解析接口响应要用 `moonbitlang/core/json` 的 parse，所以只 import 它。
 
 import {
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
 }

@@ -756,3 +756,122 @@ test "is_change skips context lines" {
   assert_eq(ctx.is_change(), false)
   assert_eq(add.is_change(), true)
 }
+
+// ── 特殊路径回归 ──────────────────────────────────────────────────
+// 这些样例都取自真实 `git diff` 的输出（默认 core.quotePath=true）。
+
+///|
+test "non-ASCII path: octal UTF-8 bytes are decoded" {
+  // 中文文件名.txt 在 git 里写成 "a/\344\270\255\346\226\207..."
+  assert_eq(
+    clean_path("\"a/\\344\\270\\255\\346\\226\\207.txt\""),
+    "中文.txt",
+  )
+  assert_eq(
+    clean_path("\"b/\\344\\270\\255\\346\\226\\207.txt\""),
+    "中文.txt",
+  )
+  // 三字节 emoji（F0 9F 98 80）
+  assert_eq(clean_path("\"a/\\360\\237\\230\\200.png\""), "😀.png")
+}
+
+///|
+test "non-ASCII path: quoted header and plus/minus lines" {
+  let d = parse(
+    src([
+      "diff --git \"a/\\344\\270\\255\\346\\226\\207.txt\" \"b/\\344\\270\\255\\346\\226\\207.txt\"",
+      "index 1111111..2222222 100644", "--- \"a/\\344\\270\\255\\346\\226\\207.txt\"",
+      "+++ \"b/\\344\\270\\255\\346\\226\\207.txt\"", "@@ -1,1 +1,1 @@", "-old",
+      "+new",
+    ]),
+  )
+  let f = d.files[0]
+  assert_eq(f.old_path, "中文.txt")
+  assert_eq(f.new_path, "中文.txt")
+  assert_eq(f.display_path(), "中文.txt")
+  assert_eq(d.touched_paths(), ["中文.txt"])
+}
+
+///|
+test "space path in diff --git line is split on the a/ b/ boundary" {
+  let (a, b) = read_two_paths(
+    "a/src dir/space name.txt b/src dir/space name.txt",
+  )
+  assert_eq(a, "src dir/space name.txt")
+  assert_eq(b, "src dir/space name.txt")
+}
+
+///|
+test "space path across the whole file record" {
+  let d = parse(
+    src([
+      "diff --git a/src dir/space name.txt b/src dir/space name.txt", "index ce01362..94954ab 100644",
+      "--- a/src dir/space name.txt\t", "+++ b/src dir/space name.txt\t", "@@ -1 +1,2 @@",
+      " hello", "+world",
+    ]),
+  )
+  let f = d.files[0]
+  assert_eq(f.old_path, "src dir/space name.txt")
+  assert_eq(f.new_path, "src dir/space name.txt")
+  assert_eq(d.file_count(), 1)
+}
+
+///|
+test "quoted path with spaces keeps the space inside" {
+  // git 在 --- / +++ 行对含空格路径加引号，并在引号后放一个 tab 时间戳
+  assert_eq(clean_path("\"a/my file.txt\"\t"), "my file.txt")
+  let d = parse(
+    src([
+      "--- \"a/my file.txt\"", "+++ \"b/my file.txt\"", "@@ -1,1 +1,1 @@", "-a",
+      "+b",
+    ]),
+  )
+  assert_eq(d.files[0].display_path(), "my file.txt")
+}
+
+///|
+test "C-style escapes and git private-use chars decode" {
+  // \\ 是反斜杠，\" 是引号，\t 是 tab
+  assert_eq(clean_path("\"a/back\\\\slash.txt\""), "back\\slash.txt")
+  assert_eq(clean_path("\"a/tab\\tname.txt\""), "tab\tname.txt")
+  // git 把 `"` 映射进 U+F022：八进制 \357\200\242
+  assert_eq(clean_path("\"a/quote\\357\\200\\242name.txt\""), "quote\"name.txt")
+  // git 把 tab 映射进 U+F009：八进制 \357\200\211
+  assert_eq(clean_path("\"a/tab\\357\\200\\211name.txt\""), "tab\tname.txt")
+}
+
+///|
+test "rename with quoted non-ASCII paths" {
+  let d = parse(
+    src([
+      "diff --git \"a/\\344\\270\\255.txt\" \"b/\\346\\226\\207.txt\"", "similarity index 100%",
+      "rename from \"\\344\\270\\255.txt\"", "rename to \"\\346\\226\\207.txt\"",
+    ]),
+  )
+  assert_eq(d.files[0].status, Renamed)
+  assert_eq(d.files[0].old_path, "中.txt")
+  assert_eq(d.files[0].new_path, "文.txt")
+  assert_eq(d.files[0].display_path(), "文.txt")
+}
+
+///|
+test "quotePath=false style raw UTF-8 path is unchanged" {
+  // 关掉 quotePath 时 git 直接输出 UTF-8，解码器应当原样保留
+  assert_eq(clean_path("a/中文.txt"), "中文.txt")
+  assert_eq(clean_path("b/emoji 😀.txt"), "emoji 😀.txt")
+  // 未加引号的路径是字面量，里面的反斜杠不能被当转义吃掉
+  assert_eq(clean_path("a/lit\\tname.txt"), "lit\\tname.txt")
+}
+
+///|
+test "review prompt carries the decoded non-ASCII path" {
+  let d = parse(
+    src([
+      "--- \"a/\\344\\270\\255.txt\"", "+++ \"b/\\344\\270\\255.txt\"", "@@ -1,1 +1,1 @@",
+      "-old", "+new",
+    ]),
+  )
+  let prompt = d.review_prompt()
+  assert_true(prompt.contains("中.txt"))
+  assert_true(!prompt.contains("\\344"))
+}
