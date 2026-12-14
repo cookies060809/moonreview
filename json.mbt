@@ -83,10 +83,16 @@ fn hunk_json(h : Hunk) -> Json {
 }
 
 ///|
+/// JSON 里的原始路径字段：裸 hunk 缺某一侧路径时给占位名，不输出空串。
+fn jpath(p : String) -> Json {
+  jstr(if p == "" { unnamed_path } else { p })
+}
+
+///|
 fn file_json(f : FileDiff) -> Json {
   jobj([
-    ("old_path", jstr(f.old_path)),
-    ("new_path", jstr(f.new_path)),
+    ("old_path", jpath(f.old_path)),
+    ("new_path", jpath(f.new_path)),
     ("path", jstr(f.display_label())),
     ("status", jstr(f.status.label())),
     ("binary", jbool(f.binary)),

@@ -882,3 +882,16 @@ test "touched_paths names a bare hunk with the placeholder" {
   assert_eq(d.file_count(), 1)
   assert_eq(d.touched_paths(), ["(unnamed)"])
 }
+
+///|
+test "a record with only --- header falls back to the old path" {
+  let d = parse(src(["--- a/f.txt", "@@ -1,1 +1,1 @@", "-a", "+b"]))
+  let f = d.files[0]
+  assert_eq(f.old_path, "f.txt")
+  assert_eq(f.new_path, "")
+  assert_eq(f.display_path(), "f.txt")
+  assert_eq(f.display_label(), "f.txt")
+  assert_eq(d.touched_paths(), ["f.txt"])
+  assert_true(d.format_stat().contains("f.txt"))
+  assert_true(d.review_prompt().contains("### f.txt (modified, +1 -1)"))
+}

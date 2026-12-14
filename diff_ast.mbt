@@ -168,9 +168,10 @@ fn Hunk::side_text(self : Hunk, exclude : LineKind) -> String {
 }
 
 ///|
-/// 展示用的路径：优先给改动后的，被删除的文件退回改动前的。
+/// 展示用的路径：优先给改动后的；删除文件（new 是 `/dev/null`）或
+/// 只有 `---` 头没有 `+++` 头（new 为空）时退回改动前的路径。
 pub fn FileDiff::display_path(self : FileDiff) -> String {
-  if self.new_path == "/dev/null" {
+  if self.new_path == "/dev/null" || self.new_path == "" {
     self.old_path
   } else {
     self.new_path
