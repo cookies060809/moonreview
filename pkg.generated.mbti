@@ -35,6 +35,13 @@ pub let response_file : String
 pub fn split_lines(String) -> Array[String]
 
 // Errors
+pub suberror ApplyError {
+  ApplyConflict(String, String, Int, String, String?)
+} derive(Eq, @debug.Debug)
+pub fn ApplyError::equal(Self, Self) -> Bool
+pub fn ApplyError::not_equal(Self, Self) -> Bool
+pub fn ApplyError::to_repr(Self) -> @debug.Repr
+
 pub suberror DiffError {
   BadDiff(Int, String)
 } derive(Eq, @debug.Debug)
@@ -45,6 +52,8 @@ pub fn DiffError::to_repr(Self) -> @debug.Repr
 // Types and methods
 type Diff derive(Eq, @debug.Debug)
 pub fn Diff::added_count(Self) -> Int
+pub fn Diff::apply_all(Self, Map[String, String]) -> Map[String, String] raise ApplyError
+pub fn Diff::apply_one(Self, String, String) -> String raise ApplyError
 pub fn Diff::chat_body(Self, String) -> String
 pub fn Diff::empty() -> Self
 pub fn Diff::equal(Self, Self) -> Bool
@@ -56,13 +65,16 @@ pub fn Diff::hunk_count(Self) -> Int
 pub fn Diff::is_empty(Self) -> Bool
 pub fn Diff::not_equal(Self, Self) -> Bool
 pub fn Diff::removed_count(Self) -> Int
+pub fn Diff::reverse(Self) -> Self
 pub fn Diff::review_prompt(Self) -> String
 pub fn Diff::to_json(Self) -> Json
 pub fn Diff::to_repr(Self) -> @debug.Repr
+pub fn Diff::to_unified(Self) -> String
 pub fn Diff::touched_paths(Self) -> Array[String]
 
 type FileDiff derive(Eq, @debug.Debug)
 pub fn FileDiff::added_count(Self) -> Int
+pub fn FileDiff::apply_to(Self, String) -> Array[String] raise ApplyError
 pub fn FileDiff::changed_line_count(Self) -> Int
 pub fn FileDiff::display_path(Self) -> String
 pub fn FileDiff::equal(Self, Self) -> Bool
